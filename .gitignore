@@ -1,0 +1,5 @@
+results/
+results_tune/
+smoke_tmp/
+data/
+__pycache__/
