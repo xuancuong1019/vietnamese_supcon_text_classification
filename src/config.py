@@ -33,6 +33,7 @@ class Config:
     num_views: int = 1
     scl_form: str = "out"
     class_weight: bool = True
+    scl_class_weight: bool = False
     l2_logits_ce: bool = False
     # Tối ưu
     lr: float = 2e-5
@@ -66,6 +67,7 @@ PRESETS = {
     "scl_pooled":   {"alpha": 0.5, "num_views": 2, "feature_mode": "pooled"},
     "scl_logits":   {"alpha": 0.5, "num_views": 2, "feature_mode": "logits"},
     "scl_negonly":  {"alpha": 0.5, "num_views": 2, "scl_form": "neg_only"},
+    "ce_scl_w":     {"alpha": 0.5, "num_views": 2, "scl_class_weight": True},
 }
 
 CHOICES = {
@@ -130,3 +132,5 @@ def validate(cfg: Config, num_labels: int | None = None) -> None:
             raise ValueError("sampler=balanced yêu cầu batch_size = K * M")
         if num_labels is not None and cfg.classes_per_batch > num_labels:
             raise ValueError(f"K={cfg.classes_per_batch} vượt số lớp {num_labels}")
+    if cfg.scl_class_weight and not cfg.class_weight:
+        raise ValueError("scl_class_weight=True cần class_weight=True")

@@ -73,7 +73,9 @@ def train_one_epoch(model, loader, optimizer, scheduler, scaler, class_weights,
         step = {"ce": ce.item()}
         loss = ce
         if cfg.alpha > 0:
-            scl, stats = supcon_loss(out["z"], labels, cfg.tau, cfg.scl_form, sample_ids)
+            scl_w = class_weights if cfg.scl_class_weight else None
+            scl, stats = supcon_loss(out["z"], labels, cfg.tau, cfg.scl_form,
+                                     sample_ids, class_weights=scl_w)
             loss = cfg.alpha * scl + (1 - cfg.alpha) * ce
             step.update(scl=scl.item(), avg_pos=stats["avg_pos"],
                         frac_cross_pos=stats["frac_cross_pos"])

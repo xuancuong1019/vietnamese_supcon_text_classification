@@ -12,7 +12,7 @@ def ce_loss(logits, labels, class_weights=None):
     return F.cross_entropy(logits.float(), labels, weight=class_weights)
 
 
-def supcon_loss(z, labels, tau: float, form: str = "out", sample_ids=None):
+def supcon_loss(z, labels, tau: float, form: str = "out", sample_ids=None, class_weights=None):
     """z [N,D] đã chuẩn hóa L2, labels [N], sample_ids [N] -> (loss, stats)."""
     if form not in ("out", "in", "neg_only"):
         raise ValueError(f"form không hợp lệ: {form}")
@@ -59,7 +59,10 @@ def supcon_loss(z, labels, tau: float, form: str = "out", sample_ids=None):
     else:                                # log nằm TRONG trung bình
         per_anchor = -(log_prob * pos_mask).sum(dim=1) / count
     # 7) Trung bình trên neo hợp lệ
-    return per_anchor[valid].mean(), stats
+    if class_weights is None:
+        return per_anchor[valid].mean(), stats
+    weights = class_weights[labels][valid]                       # [n_valid]
+    return (per_anchor[valid] * weights).sum() / weights.sum(), stats
 
 
 def self_test() -> None:
@@ -97,6 +100,12 @@ def self_test() -> None:
         a = supcon_loss(z, y, 0.1, form)[0]
         b = supcon_loss(z[perm], y[perm], 0.1, form)[0]
         assert torch.isclose(a, b, atol=1e-5)
+
+    ones = torch.ones(3)                                             # (v)
+    for form in ("out", "in", "neg_only"):
+        a = supcon_loss(z, y, 0.1, form)[0]
+        b = supcon_loss(z, y, 0.1, form, class_weights=ones)[0]
+        assert torch.isclose(a, b, atol=1e-6)    # trọng số đều = bản không trọng số
     print("losses.self_test: ĐẠT")
 
 
