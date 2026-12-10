@@ -64,22 +64,22 @@ def main():
 
     small = ["--backbone", model_dir, "--data_dir", out, "--epochs", "2",
              "--max_length", "32"]
-    run("tools/run_experiments.py", "--groups", "main", "batch", "--seeds", "42",
+    run("tools/run_experiments.py", "--groups", "main", "batch", "ablation", "--seeds", "42",
         "--output_dir", res, "--alpha", "0.3", *small)
     run("tools/tune.py", "--datasets", "vsfc", "--alphas", "0.3", "--taus", "0.1", "0.5",
         "--output_dir", tune, *small)
 
     summary = pd.read_csv(res / "summary.csv")
     print(summary[["dataset", "method", "batch_size", "dev_macro_f1", "test_macro_f1"]].to_string())
-    # Mỗi dataset: 1 ML + 4 run main + 6 run batch = 11 -> 2 dataset = 22
-    assert len(summary) == 22, f"Thiếu run (có {len(summary)})"
+    # Mỗi dataset: 1 ML + 5 main + 6 batch + 4 ablation mới (ce_scl & ce_scl_full được skip) = 16 -> 32
+    assert len(summary) == 32, f"Thiếu run (có {len(summary)})"
     assert len(pd.read_csv(tune / "tuning.csv")) == 2
     assert not list(tune.rglob("preds_test.csv")), "Tune không được đụng test"
-    # run chính thức của ce_scl (không phải run thử batch size hay ce_scl_w)
+    # Kiểm tra artifact của run chính thức ce_scl_full
     run_dir = next(
         p for p in (res / "runs").iterdir()
         if p.name.startswith("vsfc__")
-        and ("__ce_scl[" in p.name or "__ce_scl__" in p.name)
+        and ("__ce_scl_full[" in p.name or "__ce_scl_full__" in p.name)
         and p.name.endswith("__seed42")
         and "eval_test=False" not in p.name
     )
