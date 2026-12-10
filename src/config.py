@@ -35,6 +35,10 @@ class Config:
     class_weight: bool = True
     scl_class_weight: bool = False
     l2_logits_ce: bool = False
+    use_prototypes: bool = False  # Learnable Class Prototypes cho lớp hiếm
+    scl_balanced: bool = False    # Balanced Contrastive Loss (chuẩn hóa mẫu số theo lớp)
+    bg_aware: bool = False        # Background-Aware SCL cho lớp nền/hỗn tạp (vd neutral/other)
+    bg_label: str = "auto"        # "auto" lấy từ meta.json, hoặc tên/id nhãn cụ thể
     # Tối ưu
     lr: float = 2e-5
     weight_decay: float = 0.01
@@ -68,6 +72,13 @@ PRESETS = {
     "scl_logits":   {"alpha": 0.5, "num_views": 2, "feature_mode": "logits"},
     "scl_negonly":  {"alpha": 0.5, "num_views": 2, "scl_form": "neg_only"},
     "ce_scl_w":     {"alpha": 0.5, "num_views": 2, "scl_class_weight": True},
+    "ce_scl_proto": {"alpha": 0.5, "num_views": 2, "use_prototypes": True},
+    "ce_scl_bal":   {"alpha": 0.5, "num_views": 2, "use_prototypes": True, "scl_balanced": True},
+    "ce_scl_bg":    {"alpha": 0.5, "num_views": 2, "bg_aware": True},
+    "ce_scl_full": {
+        "alpha": 0.5, "num_views": 2,
+        "use_prototypes": True, "scl_balanced": True, "bg_aware": True,
+    },
 }
 
 CHOICES = {
@@ -138,3 +149,5 @@ def validate(cfg: Config, num_labels: int | None = None) -> None:
             raise ValueError(f"K={cfg.classes_per_batch} vượt số lớp {num_labels}")
     if cfg.scl_class_weight and not cfg.class_weight:
         raise ValueError("scl_class_weight=True cần class_weight=True")
+    if cfg.bg_aware and cfg.num_views < 2:
+        raise ValueError("bg_aware=True yêu cầu num_views >= 2 để mẫu lớp nền có view positive")
