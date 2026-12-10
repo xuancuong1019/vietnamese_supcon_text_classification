@@ -1,4 +1,4 @@
-"""Raw -> CSV chuẩn cho 2 task: vsfc (cảm xúc 3 lớp) và viocd (phàn nàn, 2 lớp).
+"""Raw -> CSV chuẩn cho các task: vsfc, viocd, vsmec, vihsd.
 
     python src/preprocess.py --dataset vsfc  --segment
     python src/preprocess.py --dataset viocd --segment
@@ -23,24 +23,33 @@ _MENTION_RE = re.compile(r"(?<!\w)@[A-Za-z0-9_.]+")
 _REPEAT_LETTER_RE = re.compile(r"([^\W\d_])\1{2,}")
 _WHITESPACE_RE = re.compile(r"\s+")
 
-# Thứ tự nhãn quyết định id 0, 1, 2...
+# Thứ tự nhãn quyết định id 0, 1, 2...; bg_label là nhãn nền/hỗn tạp (nếu có)
 DATASET_SPECS = {
-    "vsfc": {"task": "sentiment_3", "label_names": ["negative", "neutral", "positive"]},
-    "viocd": {"task": "complaint_2", "label_names": ["non_complaint", "complaint"]},
+    "vsfc": {
+        "task": "sentiment_3",
+        "label_names": ["negative", "neutral", "positive"],
+        "bg_label": "neutral",
+    },
+    "viocd": {
+        "task": "complaint_2",
+        "label_names": ["non_complaint", "complaint"],
+        "bg_label": None,
+    },
+    "vsmec": {
+        "task": "emotion_7",
+        "label_names": ["enjoyment", "disgust", "sadness", "anger", "surprise", "fear", "other"],
+        "bg_label": "other",
+    },
+    "vihsd": {
+        "task": "hate_3",
+        "label_names": ["clean", "offensive", "hate"],
+        "bg_label": "clean",
+    },
 }
 
 
 def clean_text(text: str, keep_emoji: bool = True) -> str:
-    """Clean social-media Vietnamese text without destroying sentiment cues.
-
-    Args:
-        text: Raw input string.
-        keep_emoji: Whether to preserve emojis (recommended for emotion tasks).
-
-    Returns:
-        Normalized text string (NFC, URL -> ``http``, mention -> ``@user``,
-        repeated letters >= 3 collapsed to 1, whitespace normalized).
-    """
+    """Clean social-media Vietnamese text without destroying sentiment cues."""
     if not isinstance(text, str):
         # NaN/None (ô trống) phải thành chuỗi rỗng, không phải chữ "nan"
         text = "" if pd.isna(text) else str(text)
@@ -70,13 +79,19 @@ def _normalize_split(value: Any) -> str:
 
 def _read_split_files(raw_dir: Path) -> dict[str, pd.DataFrame]:
     """Tìm file parquet/csv của từng split theo tên thư mục hoặc tên file."""
-    aliases = {"train": "train", "dev": "dev", "validation": "dev", "test": "test"}
+    aliases = {
+        "train": "train", "training": "train",
+        "dev": "dev", "val": "dev", "valid": "dev", "validation": "dev",
+        "test": "test", "testing": "test",
+    }
     parts: dict[str, list[pd.DataFrame]] = {}
     for path in sorted(raw_dir.rglob("*")):
         if path.suffix.lower() not in (".csv", ".parquet") or ".cache" in path.parts:
             continue
-        # Ưu tiên tên file (Train.csv), sau đó tên thư mục cha (train/0000.parquet)
-        split = aliases.get(path.stem.lower()) or aliases.get(path.parent.name.lower())
+        # Ưu tiên tên file (Train.csv), tiếp đến tiền tố (train-00000.parquet), rồi thư mục cha
+        stem = path.stem.lower()
+        prefix = re.split(r"[-_.]", stem)[0]
+        split = aliases.get(stem) or aliases.get(prefix) or aliases.get(path.parent.name.lower())
         if split is None:
             raise ValueError(f"Không biết file thuộc split nào: {path}")
         read = pd.read_csv if path.suffix.lower() == ".csv" else pd.read_parquet
@@ -84,6 +99,15 @@ def _read_split_files(raw_dir: Path) -> dict[str, pd.DataFrame]:
     if set(parts) != {"train", "dev", "test"}:
         raise FileNotFoundError(f"Cần đủ train/dev/test trong {raw_dir}, thấy {list(parts)}")
     return {split: pd.concat(frames, ignore_index=True) for split, frames in parts.items()}
+
+
+def _pick_col(df: pd.DataFrame, candidates: tuple[str, ...], kind: str) -> str:
+    """Tìm tên cột đầu tiên khớp (không phân biệt hoa/thường)."""
+    lower_map = {col.lower(): col for col in df.columns}
+    for name in candidates:
+        if name.lower() in lower_map:
+            return lower_map[name.lower()]
+    raise KeyError(f"Không thấy cột {kind} trong {list(df.columns)} (cần một trong {candidates})")
 
 
 def load_vsfc(raw_dir: Path) -> pd.DataFrame:
@@ -119,9 +143,61 @@ def load_viocd(raw_dir: Path) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def load_vsmec(raw_dir: Path) -> pd.DataFrame:
+    """UIT-VSMEC (7 cảm xúc): cột Sentence/sentence/text và Emotion/emotion/label."""
+    names = DATASET_SPECS["vsmec"]["label_names"]
+    valid = set(names)
+    frames = []
+    for split, df in _read_split_files(raw_dir).items():
+        text_col = _pick_col(df, ("Sentence", "sentence", "text"), "văn bản")
+        label_col = _pick_col(df, ("Emotion", "emotion", "label"), "nhãn")
+        raw_labels = df[label_col]
+        if pd.api.types.is_numeric_dtype(raw_labels):
+            mapped = [names[int(i)] for i in raw_labels]
+        else:
+            mapped = [str(v).strip().lower() for v in raw_labels]
+        bad = set(mapped) - valid
+        if bad:
+            raise ValueError(f"Nhãn UIT-VSMEC không hợp lệ ở split {split}: {sorted(bad)}")
+        frames.append(pd.DataFrame({
+            "text": df[text_col],
+            "label_name": mapped,
+            "split": split,
+        }))
+    return pd.concat(frames, ignore_index=True)
+
+
+def load_vihsd(raw_dir: Path) -> pd.DataFrame:
+    """ViHSD (3 mức thù ghét): cột free_text/text và label_id/label (0=clean, 1=offensive, 2=hate)."""
+    names = DATASET_SPECS["vihsd"]["label_names"]
+    valid = set(names)
+    frames = []
+    for split, df in _read_split_files(raw_dir).items():
+        text_col = _pick_col(df, ("free_text", "text", "comment"), "văn bản")
+        label_col = _pick_col(df, ("label_id", "label"), "nhãn")
+        raw_labels = df[label_col]
+        if pd.api.types.is_numeric_dtype(raw_labels):
+            if not raw_labels.isin([0, 1, 2]).all():
+                raise ValueError(f"Nhãn ViHSD phải là 0, 1, 2 (split {split})")
+            mapped = [names[int(i)] for i in raw_labels]
+        else:
+            mapped = [str(v).strip().lower() for v in raw_labels]
+        bad = set(mapped) - valid
+        if bad:
+            raise ValueError(f"Nhãn ViHSD không hợp lệ ở split {split}: {sorted(bad)}")
+        frames.append(pd.DataFrame({
+            "text": df[text_col],
+            "label_name": mapped,
+            "split": split,
+        }))
+    return pd.concat(frames, ignore_index=True)
+
+
 LOADERS: dict[str, Callable[[Path], pd.DataFrame]] = {
     "vsfc": load_vsfc,
     "viocd": load_viocd,
+    "vsmec": load_vsmec,
+    "vihsd": load_vihsd,
 }
 
 
@@ -132,19 +208,7 @@ def standardize(
     dev_ratio: float = 0.1,
     keep_emoji: bool = True,
 ) -> dict[str, pd.DataFrame]:
-    """Clean text, validate non-empty rows, encode labels, split dev if absent.
-
-    Args:
-        df: Raw DataFrame with columns ``["text", "label_name", "split"]``.
-        label_names: Ordered class names defining label ids ``0..C-1``.
-        seed: Random seed if stratified dev split is created from train.
-        dev_ratio: Fraction of train used for dev when dev split is absent.
-        keep_emoji: Passed to ``clean_text``.
-
-    Returns:
-        Dict mapping ``"train"``, ``"dev"``, ``"test"`` to DataFrames with
-        columns ``["id", "text", "label"]``.
-    """
+    """Clean text, validate non-empty rows, encode labels, split dev if absent."""
     label2id = {name: idx for idx, name in enumerate(label_names)}
     work = df[["text", "label_name", "split"]].copy()
     work["split"] = work["split"].map(_normalize_split)
@@ -194,14 +258,7 @@ def standardize(
 
 
 def leakage_report(splits: dict[str, pd.DataFrame]) -> dict[str, int]:
-    """Count exact-duplicate ``text`` overlaps across splits without deleting.
-
-    Args:
-        splits: Standardized ``train``, ``dev``, ``test`` DataFrames.
-
-    Returns:
-        Dict with keys ``train_test``, ``train_dev``, ``dev_test``.
-    """
+    """Count exact-duplicate ``text`` overlaps across splits without deleting."""
     train_set = set(splits["train"]["text"])
     dev_set = set(splits["dev"]["text"])
     test_set = set(splits["test"]["text"])
@@ -252,15 +309,7 @@ def segment(
     splits: dict[str, pd.DataFrame],
     segmenter_name: str = "underthesea",
 ) -> dict[str, pd.DataFrame]:
-    """Generate ``text_seg`` column using a registered word segmenter.
-
-    Args:
-        splits: Standardized ``train``, ``dev``, ``test`` DataFrames.
-        segmenter_name: Key in ``SEGMENTERS`` (e.g. ``underthesea``, ``vncorenlp``).
-
-    Returns:
-        Updated splits dict with ``text_seg`` inserted after ``text``.
-    """
+    """Generate ``text_seg`` column using a registered word segmenter."""
     if segmenter_name not in SEGMENTERS:
         raise ValueError(
             f"Unknown segmenter {segmenter_name!r}; expected {sorted(SEGMENTERS)}."
@@ -289,22 +338,9 @@ def write_outputs(
     segmented: bool,
     keep_emoji: bool,
     segmenter_name: str | None = None,
+    bg_label: str | None = None,
 ) -> dict[str, Any]:
-    """Write standardized ``train/dev/test.csv`` and ``meta.json``.
-
-    Args:
-        dataset: Dataset name.
-        splits: Standardized splits dict.
-        out_dir: Target output directory (e.g., ``data/processed/vsfc``).
-        label_names: Ordered list of class names.
-        task: Task identifier (e.g., ``sentiment_3``).
-        leakage: Exact-duplicate overlap counts from ``leakage_report``.
-        segmented: Whether ``text_seg`` was generated.
-        keep_emoji: Whether emojis were preserved during cleaning.
-
-    Returns:
-        Metadata dictionary written to ``meta.json``.
-    """
+    """Write standardized ``train/dev/test.csv`` and ``meta.json``."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cols = ["id", "text", "text_seg", "label"] if segmented else ["id", "text", "label"]
 
@@ -333,8 +369,13 @@ def write_outputs(
         "task": task,
         "num_labels": len(label_names),
         "label_names": label_names,
+        "bg_label": bg_label,
         "sizes": {k: int(len(splits[k])) for k in ("train", "dev", "test")},
         "train_label_counts": train_label_counts,
+        "label_counts": {
+            name: {label: int((df["label"] == i).sum()) for i, label in enumerate(label_names)}
+            for name, df in splits.items()
+        },
         "imbalance_ratio": imbalance_ratio,
         "text_len_words": {
             "mean": round(float(word_lens.mean()), 2) if len(word_lens) else 0.0,
@@ -384,14 +425,10 @@ def main() -> None:
     out_path = args.out_dir / args.dataset
     meta = write_outputs(
         dataset=args.dataset, splits=splits, out_dir=out_path, label_names=label_names,
-        task=spec["task"], leakage=leakage, segmented=args.segment, keep_emoji=keep_emoji)
-    # Bổ sung thông tin cần ghi trong báo cáo
-    meta["preprocess"]["segmenter"] = args.segmenter if args.segment else None
-    meta["label_counts"] = {
-        name: {label: int((df["label"] == i).sum()) for i, label in enumerate(label_names)}
-        for name, df in splits.items()}
-    (out_path / "meta.json").write_text(
-        json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        task=spec["task"], leakage=leakage, segmented=args.segment, keep_emoji=keep_emoji,
+        segmenter_name=args.segmenter if args.segment else None,
+        bg_label=spec.get("bg_label"),
+    )
     print(json.dumps(meta, indent=2, ensure_ascii=False))
 
 
