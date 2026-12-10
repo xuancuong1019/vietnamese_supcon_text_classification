@@ -64,7 +64,9 @@ def _append(path, new: pd.DataFrame) -> None:
         old = old[~old["run_id"].isin(new["run_id"])]
         frames = [df for df in (old, new) if not df.empty]
         new = pd.concat(frames, ignore_index=True) if frames else new
-    new.to_csv(path, index=False)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    new.to_csv(tmp, index=False)
+    tmp.replace(path)
 
 
 def append_row(path, row: dict) -> None:

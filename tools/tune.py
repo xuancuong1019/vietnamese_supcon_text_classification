@@ -49,11 +49,18 @@ def main() -> None:
 
     out_dir = ROOT / args.output_dir
     df = pd.read_csv(out_dir / "summary.csv")
-    # Gộp các seed; chỉ so các run có cùng cài đặt huấn luyện
-    keys = ["dataset", "backbone", "batch_size", "max_length", "epochs", "lr", "alpha", "tau"]
-    table = (df.groupby(keys)["dev_macro_f1"].agg(["mean", "std", "count"]).reset_index()
+    df = df[
+        (df["method"] == "ce_scl")
+        & (df["dataset"].isin(args.datasets))
+        & (df["alpha"].isin(args.alphas))
+        & (df["tau"].isin(args.taus))
+        & (df["seed"].isin(args.seeds))
+    ]
+    keys = ["dataset", "backbone", "pooling", "feature_mode", "scl_form",
+            "class_weight", "scl_class_weight", "batch_size", "max_length",
+            "epochs", "lr", "alpha", "tau"]
+    table = (df.groupby(keys, dropna=False)["dev_macro_f1"].agg(["mean", "std", "count"]).reset_index()
              .sort_values(["dataset", "mean"], ascending=[True, False]))
-    table.to_csv(out_dir / "tuning.csv", index=False)
     print(table.to_string(index=False))
     print(f"[đã lưu] {out_dir / 'tuning.csv'}  (nhóm tự chọn alpha, tau)")
 

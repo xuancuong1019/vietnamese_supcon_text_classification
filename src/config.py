@@ -109,8 +109,12 @@ def parse_args(argv: list[str] | None = None) -> tuple[Config, list[int]]:
     if exp not in PRESETS:
         parser.error(f"exp phải thuộc {list(PRESETS)}")
 
+    base_values = {**Config().to_dict(), **PRESETS[exp]}
     values = {**PRESETS[exp], **given}   # dòng lệnh ghi đè preset
-    tag_parts = [f"{k}={v}" for k, v in sorted(given.items()) if k not in NOT_IN_TAG]
+    tag_parts = [
+        f"{k}={v}" for k, v in sorted(given.items())
+        if k not in NOT_IN_TAG and v != base_values.get(k)
+    ]
     cfg = Config(**values, tag=",".join(tag_parts))
     validate(cfg)
     if cfg.alpha > 0 and cfg.num_views == 1:

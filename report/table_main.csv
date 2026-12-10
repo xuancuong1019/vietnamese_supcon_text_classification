@@ -1,0 +1,11 @@
+﻿dataset,phương pháp,số seed,macro-F1,accuracy,weighted-F1
+vsfc,TF-IDF + SVM,0,nan ± nan,nan ± nan,nan ± nan
+vsfc,PhoBERT CE,0,nan ± nan,nan ± nan,nan ± nan
+vsfc,PhoBERT CE 2 view,0,nan ± nan,nan ± nan,nan ± nan
+vsfc,PhoBERT CE + SupCon,0,nan ± nan,nan ± nan,nan ± nan
+vsfc,PhoBERT CE + SupCon (w),0,nan ± nan,nan ± nan,nan ± nan
+viocd,TF-IDF + SVM,0,nan ± nan,nan ± nan,nan ± nan
+viocd,PhoBERT CE,0,nan ± nan,nan ± nan,nan ± nan
+viocd,PhoBERT CE 2 view,0,nan ± nan,nan ± nan,nan ± nan
+viocd,PhoBERT CE + SupCon,0,nan ± nan,nan ± nan,nan ± nan
+viocd,PhoBERT CE + SupCon (w),0,nan ± nan,nan ± nan,nan ± nan

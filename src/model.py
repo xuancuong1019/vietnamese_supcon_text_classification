@@ -18,7 +18,7 @@ class SCLClassifier(nn.Module):
         self.dropout = nn.Dropout(cfg.dropout)
         self.classifier = nn.Linear(d, num_labels)
         self.projector = None
-        if cfg.feature_mode == "proj_head":
+        if cfg.alpha > 0 and cfg.feature_mode == "proj_head":
             self.projector = nn.Sequential(
                 nn.Linear(d, d), nn.ReLU(), nn.Linear(d, cfg.proj_dim))
 
@@ -36,11 +36,11 @@ class SCLClassifier(nn.Module):
         h = self.pool(hidden, attention_mask)                     # [B,d]
         logits = self.classifier(self.dropout(h))                 # [B,C]
 
-        if self.feature_mode == "proj_head":
+        if self.projector is not None:
             features = self.projector(h)                          # [B,proj_dim]
         elif self.feature_mode == "logits":
             features = logits                                     # [B,C]
-        else:                                                     # "pooled"
+        else:                                                     # "pooled" hoặc alpha == 0
             features = h                                          # [B,d]
         z = F.normalize(features.float(), dim=1)                  # mỗi dòng có chuẩn 1
         return {"h": h, "logits": logits, "z": z}

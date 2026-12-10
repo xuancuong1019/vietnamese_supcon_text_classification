@@ -56,6 +56,7 @@ def train_one_epoch(model, loader, optimizer, scheduler, scaler, class_weights,
     """Trả trung bình theo batch: loss, ce, (scl, avg_pos, frac_cross_pos)."""
     model.train()                          # dropout BẬT: nguồn khác biệt giữa các view
     totals: dict[str, float] = {}
+    counts: dict[str, int] = {}
     v = cfg.num_views
     for batch in loader:
         # 1) Nhân view theo view-major: [B,T] -> [V*B,T]
@@ -87,17 +88,21 @@ def train_one_epoch(model, loader, optimizer, scheduler, scaler, class_weights,
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip).item()
         if np.isfinite(grad_norm):          # fp16 đôi khi tràn số, scaler sẽ bỏ bước đó
             step["grad_norm"] = grad_norm
-        # 7) Cập nhật tham số, 8) cập nhật lr
+        # 7) Cập nhật tham số, 8) cập nhật lr khi optimizer thực sự step
+        old_scale = scaler.get_scale()
         scaler.step(optimizer)
         scaler.update()
-        scheduler.step()
+        if not scaler.is_enabled() or scaler.get_scale() >= old_scale:
+            scheduler.step()
         for key, value in step.items():
             totals[key] = totals.get(key, 0.0) + value
-    return {key: value / len(loader) for key, value in totals.items()}
+            counts[key] = counts.get(key, 0) + 1
+    return {key: value / counts[key] for key, value in totals.items()}
 
 
 @torch.no_grad()
-def evaluate(model, loader, device, with_embeddings: bool = False) -> dict:
+def evaluate(model, loader, device, with_embeddings: bool = False,
+             l2_logits_ce: bool = False) -> dict:
     """Không nhân view. Trả y_true, y_pred, probs, idx, loss (và h, z)."""
     model.eval()
     keys = ["logits", "labels", "idx"] + (["h", "z"] if with_embeddings else [])
@@ -111,12 +116,13 @@ def evaluate(model, loader, device, with_embeddings: bool = False) -> dict:
             store["h"].append(out["h"].float().cpu())
             store["z"].append(out["z"].float().cpu())
     cat = {k: torch.cat(v) for k, v in store.items()}
+    logits = F.normalize(cat["logits"], dim=1) if l2_logits_ce else cat["logits"]
     result = {
         "y_true": cat["labels"].numpy(),
-        "y_pred": cat["logits"].argmax(dim=1).numpy(),
-        "probs": cat["logits"].softmax(dim=1).numpy(),
+        "y_pred": logits.argmax(dim=1).numpy(),
+        "probs": logits.softmax(dim=1).numpy(),
         "idx": cat["idx"].numpy(),
-        "loss": F.cross_entropy(cat["logits"], cat["labels"]).item(),  # CE thuần
+        "loss": F.cross_entropy(logits, cat["labels"]).item(),  # CE thuần
     }
     if with_embeddings:
         result.update(h=cat["h"].numpy(), z=cat["z"].numpy())
@@ -136,7 +142,7 @@ def fit(model, data, cfg: Config, device):
         epoch_start = time.time()
         train = train_one_epoch(model, data["train"], optimizer, scheduler, scaler,
                                 weights, cfg, device)
-        dev = evaluate(model, data["dev"], device)
+        dev = evaluate(model, data["dev"], device, l2_logits_ce=cfg.l2_logits_ce)
         metrics = results.compute_metrics(dev["y_true"], dev["y_pred"],
                                           data["label_names"])
         history.append({
@@ -168,7 +174,8 @@ def evaluate_final(model, data, split: str, cfg: Config, device, run_dir: Path):
     Trả (metrics, extra) với extra là thống kê cosine và thời gian suy luận.
     """
     start = time.time()
-    out = evaluate(model, data[split], device, with_embeddings=True)
+    out = evaluate(model, data[split], device, with_embeddings=True,
+                   l2_logits_ce=cfg.l2_logits_ce)
     seconds = time.time() - start
     metrics = results.compute_metrics(out["y_true"], out["y_pred"], data["label_names"])
     # DataLoader dev/test không xáo trộn nên thứ tự khớp với ids và texts

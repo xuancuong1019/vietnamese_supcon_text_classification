@@ -38,8 +38,11 @@ def make_raw_data():
 
 def make_tiny_model() -> Path:
     model_dir = WORK / "tiny-model"
+    model_dir.mkdir(parents=True, exist_ok=True)
     vocab = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", *WORDS]
-    BertTokenizerFast(vocab={w: i for i, w in enumerate(vocab)}, do_lower_case=False,
+    vocab_file = model_dir / "vocab.txt"
+    vocab_file.write_text("\n".join(vocab) + "\n", encoding="utf-8")
+    BertTokenizerFast(vocab_file=str(vocab_file), do_lower_case=False,
                       strip_accents=False).save_pretrained(model_dir)
     RobertaModel(RobertaConfig(
         vocab_size=len(vocab), hidden_size=32, num_hidden_layers=1, num_attention_heads=2,
@@ -68,13 +71,18 @@ def main():
 
     summary = pd.read_csv(res / "summary.csv")
     print(summary[["dataset", "method", "batch_size", "dev_macro_f1", "test_macro_f1"]].to_string())
-    # Mỗi dataset: 1 ML + 3 run main + 4 run batch
-    assert len(summary) == 16, f"Thiếu run (có {len(summary)})"
+    # Mỗi dataset: 1 ML + 4 run main + 6 run batch = 11 -> 2 dataset = 22
+    assert len(summary) == 22, f"Thiếu run (có {len(summary)})"
     assert len(pd.read_csv(tune / "tuning.csv")) == 2
     assert not list(tune.rglob("preds_test.csv")), "Tune không được đụng test"
-    # run chính thức của ce_scl (không phải run thử batch size)
-    run_dir = next(p for p in (res / "runs").glob("vsfc__*__ce_scl*__seed42")
-                   if "eval_test=False" not in p.name)
+    # run chính thức của ce_scl (không phải run thử batch size hay ce_scl_w)
+    run_dir = next(
+        p for p in (res / "runs").iterdir()
+        if p.name.startswith("vsfc__")
+        and ("__ce_scl[" in p.name or "__ce_scl__" in p.name)
+        and p.name.endswith("__seed42")
+        and "eval_test=False" not in p.name
+    )
     for name in ("config.json", "metrics.json", "preds_dev.csv", "preds_test.csv",
                  "embeddings_dev.npz", "embeddings_test.npz"):
         assert (run_dir / name).is_file(), f"Thiếu {name}"

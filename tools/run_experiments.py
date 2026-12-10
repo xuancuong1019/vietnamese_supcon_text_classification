@@ -2,11 +2,11 @@
 
     python tools/run_experiments.py --groups main
     python tools/run_experiments.py --groups batch
-    python tools/run_experiments.py --groups ablation --datasets vsmec
+    python tools/run_experiments.py --groups ablation --datasets vsfc
 
-main    : TF-IDF + SVM, và ce / ce_multiview / ce_scl / ce_scl_w / ce_scl_full x 3 seed (test)
+main    : TF-IDF + SVM, và ce / ce_multiview / ce_scl / ce_scl_w x 3 seed (test)
 batch   : batch size 16 và 64 cho ce, ce_scl và ce_scl_w, chỉ trên dev (B=32 lấy từ main)
-ablation: kiểm chứng từng đóng góp: scl_logits -> ce_scl -> ce_scl_proto -> ce_scl_bal -> ce_scl_bg -> ce_scl_full
+ablation: ce_l2logits, scl_logits, scl_pooled, scl_negonly, ce_scl, ce_scl_w
 """
 from __future__ import annotations
 
@@ -16,13 +16,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCL_EXPS = (
-    "ce_scl", "ce_scl_w", "scl_logits", "scl_pooled",
-    "ce_scl_proto", "ce_scl_bal", "ce_scl_bg", "ce_scl_full", "ce_scl_v2",
-)
+SCL_EXPS = ("ce_scl", "ce_scl_w", "scl_logits", "scl_pooled", "scl_negonly")
+
 
 def build_commands(args, train_args: list[str]) -> list[list[str]]:
-    scl = []                                  # alpha/tau chỉ áp cho ce_scl
+    scl = []                                  # alpha/tau chỉ áp cho các exp có SupCon
     if args.alpha is not None:
         scl += ["--alpha", str(args.alpha)]
     if args.tau is not None:
@@ -34,18 +32,19 @@ def build_commands(args, train_args: list[str]) -> list[list[str]]:
         base = ["src/train.py", "--dataset", dataset, *out, *train_args]
         if "main" in args.groups:
             commands.append(["src/baseline_ml.py", "--dataset", dataset, *out])
-            for exp in ("ce", "ce_multiview", "ce_scl", "ce_scl_w", "ce_scl_full"):
+            for exp in ("ce", "ce_multiview", "ce_scl", "ce_scl_w"):
                 commands.append([*base, "--exp", exp, *(scl if exp in SCL_EXPS else []),
                                  "--seeds", *map(str, args.seeds)])
         if "ablation" in args.groups:
-            for exp in ("scl_logits", "ce_scl", "ce_scl_proto", "ce_scl_bal", "ce_scl_bg", "ce_scl_full"):
-                commands.append([*base, "--exp", exp, *scl,
+            for exp in ("ce_l2logits", "scl_logits", "scl_pooled", "scl_negonly", "ce_scl", "ce_scl_w"):
+                commands.append([*base, "--exp", exp, *(scl if exp in SCL_EXPS else []),
                                  "--seeds", *map(str, args.seeds)])
         if "batch" in args.groups:
             for size in (16, 64):
                 for exp in ("ce", "ce_scl", "ce_scl_w"):
                     commands.append([*base, "--exp", exp, *(scl if exp in SCL_EXPS else []),
-                                     "--batch_size", str(size), "--eval_test", "false"])
+                                     "--batch_size", str(size), "--eval_test", "false",
+                                     "--seeds", *map(str, args.seeds)])
     return commands
 
 
