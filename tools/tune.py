@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -35,7 +36,6 @@ def main() -> None:
 
     grid = list(itertools.product(args.datasets, args.alphas, args.taus))
     print(f"[tune] {len(grid) * len(args.seeds)} run")
-    run_ids = []
     for dataset, alpha, tau in grid:
         command = [sys.executable, "src/train.py", "--dataset", dataset, "--exp", "ce_scl",
                    "--alpha", str(alpha), "--tau", str(tau), "--eval_test", "false",
@@ -47,22 +47,38 @@ def main() -> None:
     if args.dry_run:
         return
 
-    out_dir = ROOT / args.output_dir
+    out_dir = Path(args.output_dir)
+    if not out_dir.is_absolute():
+        out_dir = ROOT / out_dir
+
     df = pd.read_csv(out_dir / "summary.csv")
     df = df[
         (df["method"] == "ce_scl")
         & (df["dataset"].isin(args.datasets))
-        & (df["alpha"].isin(args.alphas))
-        & (df["tau"].isin(args.taus))
+        & (df["alpha"].astype(float).round(6).isin([round(a, 6) for a in args.alphas]))
+        & (df["tau"].astype(float).round(6).isin([round(t, 6) for t in args.taus]))
         & (df["seed"].isin(args.seeds))
+        & (df["eval_test"].astype(str).str.lower() == "false")
     ]
-    keys = ["dataset", "backbone", "pooling", "feature_mode", "scl_form",
-            "class_weight", "scl_class_weight", "batch_size", "max_length",
-            "epochs", "lr", "alpha", "tau"]
+    # Gộp các seed; chỉ so các run có cùng cài đặt huấn luyện
+    keys = [
+        "dataset", "backbone", "pooling", "feature_mode", "scl_form",
+        "class_weight", "scl_class_weight", "use_prototypes", "scl_balanced",
+        "bg_aware", "batch_size", "max_length", "epochs", "lr", "alpha", "tau",
+    ]
     table = (df.groupby(keys, dropna=False)["dev_macro_f1"].agg(["mean", "std", "count"]).reset_index()
              .sort_values(["dataset", "mean"], ascending=[True, False]))
+
+    out_path = out_dir / "tuning.csv"
+    tmp_path = out_path.with_suffix(".csv.tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="") as f:
+        table.to_csv(f, index=False)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp_path.replace(out_path)
+
     print(table.to_string(index=False))
-    print(f"[đã lưu] {out_dir / 'tuning.csv'}  (nhóm tự chọn alpha, tau)")
+    print(f"[đã lưu] {out_path}  (nhóm tự chọn alpha, tau)")
 
 
 if __name__ == "__main__":
