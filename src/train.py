@@ -19,6 +19,7 @@ from config import Config, parse_args, validate
 from data import build_dataloaders
 from losses import ce_loss, supcon_loss
 from model import SCLClassifier, count_params
+from preprocess import DATASET_SPECS
 
 
 def set_seed(seed: int) -> None:
@@ -51,8 +52,33 @@ def make_views(batch: dict, num_views: int, device):
     return input_ids, mask, labels, sample_ids
 
 
+def resolve_bg_label(cfg: Config, meta: dict, label_names: list[str]) -> int | None:
+    """Xác định id của lớp nền/hỗn tạp (vd neutral/other) khi bg_aware=True."""
+    if not cfg.bg_aware:
+        return None
+    raw = cfg.bg_label
+    if raw == "auto":
+        if "bg_label" in meta:
+            raw = meta["bg_label"]
+        else:
+            raw = DATASET_SPECS.get(cfg.dataset, {}).get("bg_label")
+    if raw is None:
+        print(f"[cảnh báo] {cfg.dataset} không có bg_label; tắt bg_aware.")
+        return None
+    if isinstance(raw, int) or str(raw).isdigit():
+        idx = int(raw)
+        if not 0 <= idx < len(label_names):
+            raise ValueError(f"bg_label={idx} ngoài phạm vi 0..{len(label_names) - 1}")
+        return idx
+    lowered = [name.lower() for name in label_names]
+    target = str(raw).strip().lower()
+    if target not in lowered:
+        raise ValueError(f"bg_label={raw!r} không thuộc {label_names}")
+    return lowered.index(target)
+
+
 def train_one_epoch(model, loader, optimizer, scheduler, scaler, class_weights,
-                    cfg: Config, device) -> dict:
+                    cfg: Config, device, bg_label_id: int | None = None) -> dict:
     """Trả trung bình theo batch: loss, ce, (scl, avg_pos, frac_cross_pos)."""
     model.train()                          # dropout BẬT: nguồn khác biệt giữa các view
     totals: dict[str, float] = {}
@@ -75,8 +101,15 @@ def train_one_epoch(model, loader, optimizer, scheduler, scaler, class_weights,
         loss = ce
         if cfg.alpha > 0:
             scl_w = class_weights if cfg.scl_class_weight else None
-            scl, stats = supcon_loss(out["z"], labels, cfg.tau, cfg.scl_form,
-                                     sample_ids, class_weights=scl_w)
+            prototypes, proto_labels = model.get_prototypes()
+            scl, stats = supcon_loss(
+                out["z"], labels, cfg.tau, cfg.scl_form,
+                sample_ids, class_weights=scl_w,
+                prototypes=prototypes,
+                proto_labels=proto_labels,
+                bg_label=bg_label_id,
+                balanced=cfg.scl_balanced,
+            )
             loss = cfg.alpha * scl + (1 - cfg.alpha) * ce
             step.update(scl=scl.item(), avg_pos=stats["avg_pos"],
                         frac_cross_pos=stats["frac_cross_pos"])
@@ -134,6 +167,7 @@ def fit(model, data, cfg: Config, device):
     weights = data["class_weights"]
     if weights is not None:
         weights = weights.to(device)
+    bg_label_id = resolve_bg_label(cfg, data["meta"], data["label_names"])
     optimizer, scheduler = build_optimizer(model, cfg, len(data["train"]))
     scaler = torch.amp.GradScaler("cuda", enabled=cfg.fp16 and device.type == "cuda")
 
@@ -141,7 +175,7 @@ def fit(model, data, cfg: Config, device):
     for epoch in range(1, cfg.epochs + 1):
         epoch_start = time.time()
         train = train_one_epoch(model, data["train"], optimizer, scheduler, scaler,
-                                weights, cfg, device)
+                                weights, cfg, device, bg_label_id=bg_label_id)
         dev = evaluate(model, data["dev"], device, l2_logits_ce=cfg.l2_logits_ce)
         metrics = results.compute_metrics(dev["y_true"], dev["y_pred"],
                                           data["label_names"])

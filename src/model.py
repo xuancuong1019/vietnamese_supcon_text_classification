@@ -1,4 +1,5 @@
-"""Encoder + pooling + head phân loại + head chiếu (ARCHITECTURE.md mục 4.4)."""
+"""Encoder + pooling + head phân loại + head chiếu + learnable class prototypes."""
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel
@@ -17,10 +18,30 @@ class SCLClassifier(nn.Module):
         self.feature_mode = cfg.feature_mode
         self.dropout = nn.Dropout(cfg.dropout)
         self.classifier = nn.Linear(d, num_labels)
+
         self.projector = None
         if cfg.alpha > 0 and cfg.feature_mode == "proj_head":
             self.projector = nn.Sequential(
                 nn.Linear(d, d), nn.ReLU(), nn.Linear(d, cfg.proj_dim))
+            z_dim = cfg.proj_dim
+        elif cfg.feature_mode == "logits":
+            z_dim = num_labels
+        else:
+            z_dim = d
+
+        # Learnable Class Prototypes trên mặt cầu đơn vị (chỉ dùng trong SCL khi train)
+        self.prototypes = None
+        if cfg.alpha > 0 and getattr(cfg, "use_prototypes", False):
+            self.prototypes = nn.Parameter(torch.empty(num_labels, z_dim))
+            nn.init.orthogonal_(self.prototypes)
+
+    def get_prototypes(self):
+        """Trả (proto [K, D], proto_labels [K]) đã chuẩn hóa L2, hoặc (None, None)."""
+        if self.prototypes is None:
+            return None, None
+        proto = F.normalize(self.prototypes.float(), dim=1)
+        labels = torch.arange(proto.shape[0], device=proto.device, dtype=torch.long)
+        return proto, labels
 
     def pool(self, hidden, attention_mask):
         """hidden [B,T,d] -> [B,d]"""
